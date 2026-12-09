@@ -1855,46 +1855,38 @@ ally value), so they follow automatically.
 Verification: `npx vitest run tests/core/game/TrainStation.test.ts` 12 passed;
 `npx tsc --noEmit` and Prettier clean. No wire, schema or checkpoint changes.
 
-## Missile-defense ships defend their whole SAM range (2026-12-09)
+## Missile-defense ships re-plan after moving (2026-12-09)
 
-Reported bug: a nuke sent to an unoccupied water tile was "sometimes" not
-destroyed by a missile-defense ship, even when the bomb crossed the ship's
-range. Two independent causes:
+Reported bug: a nuke could arrive inside a missile-defense ship's range and
+destroy the ship without it firing back, even when the ship had a reloaded
+interceptor. This is a stale-targeting-plan bug, not a range limitation — the
+ship's shooting rules are unchanged (it still only engages the low-altitude
+`targetable` launch/terminal zones, exactly like a land SAM).
 
-1. **Mid-flight nukes were untargetable.** `SAMTargetingSystem` only engaged a
-   trajectory tile when `TrajectoryTile.targetable` was true. That flag is only
-   set near a nuke's launch site or its destination
-   (`defaultNukeTargetableRange()`, 150 tiles), so a bomb flying over a ship
-   mid-course was ignored. A ship near the _target_ still worked (the terminal
-   tile is targetable), which is why the bug looked intermittent; a bomb aimed at
-   a distant empty-water tile that passed over a patrolling ship was never shot.
-2. **Moving ships kept stale "unreachable" plans.** The targeting cache marks a
-   nuke `-1`/`-2` when nothing is reachable from the current tile and then skips
-   it forever for that platform (`updateUnreachableNukes` only prunes nukes that
-   disappear). Land SAMs are static, so this was fine; a patrolling ship that
-   planned while out of range never re-planned after sailing into range.
+Cause: `SAMTargetingSystem` caches a plan per nuke. When nothing is reachable
+from the platform's current position it stores `tick: -1`/`-2` and
+`getValidTargets` skips that nuke for as long as it stays in detection range
+(`updateUnreachableNukes` only drops nukes that disappear). That is correct for
+a static land SAM, but a patrolling missile-defense ship moves: a nuke first
+seen while the ship is out of range stayed cached as unreachable, so the ship
+never re-planned after sailing into range and could be hit without returning
+fire.
 
-Fixes (all in `SAMTargetingSystem`, scoped by a new option so land SAMs are
-unchanged):
+Fix: `SAMTargetingSystem` remembers the tile its plans were computed from
+(`lastSamTile`). Whenever `getValidTargets` sees a different tile it clears the
+cache and recomputes from the new position. `lastSamTile` is captured in
+`SAMTargetingSystemCheckpoint.samTile` (optional additive field, so
+`CHECKPOINT_VERSION` stays 5), keeping resumes deterministic.
 
-- `SAMTargetingOptions.engageUntargetable` lets a targeting system engage a
-  trajectory tile regardless of its `targetable` flag. `MissileDefenseShip`
-  constructs/restores its targeting system with this enabled; `SAMLauncher`
-  keeps the old behavior. Range and launch-timing checks still apply, so the
-  ship only fires at bombs inside its actual SAM radius.
-- The targeting system remembers the tile its plans were computed from
-  (`lastSamTile`, captured in `SAMTargetingSystemCheckpoint.samTile`, an
-  optional additive field so `CHECKPOINT_VERSION` stays 5). Whenever the
-  platform's tile changes, all cached plans are cleared and recomputed from the
-  new position.
+No engagement capability was added: mid-flight (untargetable) nukes are still
+ignored by both land SAMs and ships; only stale plans on moving ships are fixed.
 
-Tests: `tests/MissileDefenseShipRange.test.ts` (short-range config): a nuke
-whose untargetable mid-flight tile is directly over the ship is intercepted; a
-ship that first caches a nuke as unreachable catches it after moving into range;
-a land SAM at the same untargetable tile still does not fire. The first test
-fails with the fix disabled.
+Tests: `tests/MissileDefenseShipRange.test.ts` (short-range config) has a ship
+that caches a nuke while out of range, then sails onto the nuke's target tile;
+the nuke is intercepted after the fix and survives without it. A control test
+pins that a land SAM still ignores an untargetable mid-flight segment.
 
-Verification: `npx tsc --noEmit` and `npm run lint` clean; `tests/core` +
-`MissileDefenseShip*`: 478 passed with only the documented pre-existing
+Verification: `npx tsc --noEmit` and `npm run lint` clean; the ship suites pass;
+`tests/core` + ship suites: 478 passed with only the documented pre-existing
 `SAMLauncherExecution` dynamic-range failure; `tests/core/Checkpoint.test.ts`
-11 passed. No wire/schema changes; the checkpoint addition is optional.
+11 passed.

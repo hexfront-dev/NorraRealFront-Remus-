@@ -90,9 +90,7 @@ export class MissileDefenseShipExecution implements Execution {
     );
     this.pathfinder.restore(data.pathfinder);
     if (data.targetingSystem !== null) {
-      this.targetingSystem = new SAMTargetingSystem(game, warship, {
-        engageUntargetable: true,
-      });
+      this.targetingSystem = new SAMTargetingSystem(game, warship);
       this.targetingSystem.restore(data.targetingSystem);
     }
     return true;
@@ -156,9 +154,7 @@ export class MissileDefenseShipExecution implements Execution {
     // Intercept nukes/MIRVs regardless of fleet membership — being in a fleet
     // only affects movement (hold formation), not air defense.
     if (!this.warship.isInCooldown()) {
-      this.targetingSystem ??= new SAMTargetingSystem(this.mg, this.warship, {
-        engageUntargetable: true,
-      });
+      this.targetingSystem ??= new SAMTargetingSystem(this.mg, this.warship);
 
       const owner = this.warship.owner();
 
