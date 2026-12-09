@@ -1835,3 +1835,22 @@ merged and deployed before live changes.
 - Atlas tab browser-checked in headless Chrome: 119 pins, no World pin, Canada
   pin present and selectable; artifacts `e2e/artifacts/atlas-tab.png` and
   `atlas-hover.png` (ignored by git).
+
+## Train gold lowered by 5k per station (2026-12-09)
+
+Every train stop now pays 5,000 less, for every trade relation. `Config.trainGold`
+bases are now:
+
+| relation | before |  after |
+| -------- | -----: | -----: |
+| self     | 30,000 | 25,000 |
+| team     | 30,000 | 25,000 |
+| other    | 25,000 | 20,000 |
+| ally     | 35,000 | 30,000 |
+
+`goldMultiplierFor()` scaling and the no-per-stop-penalty behavior are unchanged.
+Nation structure weights are derived from these values at runtime (ratios to the
+ally value), so they follow automatically.
+
+Verification: `npx vitest run tests/core/game/TrainStation.test.ts` 12 passed;
+`npx tsc --noEmit` and Prettier clean. No wire, schema or checkpoint changes.
