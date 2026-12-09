@@ -32,6 +32,18 @@ export type CachedInterception = {
 
 export interface SAMTargetingSystemCheckpoint {
   precomputedNukes: [number, CachedInterception][];
+  /** Tile the cached plans were computed from (moving platforms). */
+  samTile?: TileRef;
+}
+
+export interface SAMTargetingOptions {
+  /**
+   * Engage nukes anywhere along their flight path inside the SAM's range,
+   * instead of only in the "targetable" launch/terminal zones. Missile-defense
+   * ships use this so they protect the water they patrol, not just the few
+   * tiles near a nuke's origin or destination.
+   */
+  engageUntargetable?: boolean;
 }
 
 /**
@@ -42,12 +54,17 @@ export class SAMTargetingSystem {
   private readonly precomputedNukes: Map<number, CachedInterception> =
     new Map();
   private readonly missileSpeed: number;
+  private readonly engageUntargetable: boolean;
+  private lastSamTile: TileRef | undefined;
 
   constructor(
     private readonly mg: Game,
     private readonly sam: Unit,
+    options: SAMTargetingOptions = {},
   ) {
     this.missileSpeed = this.mg.config().defaultSamMissileSpeed();
+    this.engageUntargetable = options.engageUntargetable ?? false;
+    this.lastSamTile = this.sam.tile();
     this.isTargetableNearbyUnit = this.isTargetableNearbyUnit.bind(this);
   }
 
@@ -57,6 +74,7 @@ export class SAMTargetingSystem {
       precomputedNukes: Array.from(this.precomputedNukes.entries()).map(
         ([id, cached]) => [id, { ...cached }],
       ),
+      samTile: this.lastSamTile,
     };
   }
 
@@ -66,6 +84,17 @@ export class SAMTargetingSystem {
     for (const [id, cached] of checkpoint.precomputedNukes) {
       this.precomputedNukes.set(id, { ...cached });
     }
+    this.lastSamTile = checkpoint.samTile;
+  }
+
+  /**
+   * A nuke can be engaged at this trajectory tile. Land-based SAMs can only hit
+   * the low-altitude launch/terminal zones; missile-defense ships may hit
+   * anything inside their range.
+   */
+  private canEngage(tile: { targetable: boolean } | undefined): boolean {
+    if (tile === undefined) return false;
+    return this.engageUntargetable || tile.targetable;
   }
 
   onLevelUp(): void {
@@ -98,7 +127,7 @@ export class SAMTargetingSystem {
     const trajectory = unit.trajectory();
     const maxIdx = trajectory.length - 2;
     const finalTile = trajectory[trajectory.length - 1];
-    if (!finalTile?.targetable) return undefined;
+    if (!this.canEngage(finalTile)) return undefined;
 
     const curIdx = unit.trajectoryIndex();
     const waitTicks = unit.nukeState().waitTicks ?? 0;
@@ -108,7 +137,7 @@ export class SAMTargetingSystem {
       return undefined;
     }
     const flightTile = trajectory[maxIdx];
-    if (!flightTile?.targetable) return undefined;
+    if (!this.canEngage(flightTile)) return undefined;
 
     const nukeTicks = maxIdx - curIdx + waitTicks;
     const samTicks = this.tickToReach(samTile, flightTile.tile);
@@ -149,7 +178,7 @@ export class SAMTargetingSystem {
         .config()
         .dynamicSamRange(this.sam, ticks + nukeTicks);
       if (
-        tile.targetable &&
+        this.canEngage(tile) &&
         distSq <= allowed * allowed &&
         nukeTicks >= samTicks
       ) {
@@ -244,6 +273,12 @@ export class SAMTargetingSystem {
 
   public getValidTargets(ticks: number): Target[] {
     const samTile = this.sam.tile();
+    // A moving platform invalidates every plan: both the range checks and the
+    // scheduled launch tick depend on where the interceptor will fire from.
+    if (this.lastSamTile !== samTile) {
+      this.precomputedNukes.clear();
+      this.lastSamTile = samTile;
+    }
     const detectionRange = this.mg.config().maxSamRange() * 4;
     const nukes = this.mg.nearbyUnits(
       samTile,
